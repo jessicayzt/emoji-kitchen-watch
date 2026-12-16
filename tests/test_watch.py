@@ -68,6 +68,17 @@ def path(folder, left, right):
     return watch.sticker_path(folder, left, right)
 
 
+def img(folder, left, right, alt, title):
+    """One sticker of the full report's image grid; `title` is the tooltip."""
+    px = watch.STICKER_PX
+    return f'<img src="{watch.sticker_url(folder, left, right)}" width="{px}" height="{px}" alt="{alt}" title="{title}">'
+
+
+def thumb(folder, left, right):
+    """The small thumbnail that starts a newsletter line."""
+    return f'<img src="{watch.sticker_url(folder, left, right)}" width="40" alt="">'
+
+
 # --------------------------------------------------------------------------- tests
 class DecodeTests(unittest.TestCase):
     def test_decodes_emoji_pairs_and_categories(self):
@@ -180,11 +191,12 @@ class GroupingTests(unittest.TestCase):
         cur = {(self.TULIP, ELEPHANT): ("20260728", self.TULIP, ELEPHANT), (ELEPHANT, self.CROISSANT): ("20260728", ELEPHANT, self.CROISSANT),
                (STAR, SLOTH): ("20260728", STAR, SLOTH)}
         d = watch.Diff({}, {}, {ELEPHANT: "elephant", self.TULIP: "tulip", self.CROISSANT: "croissant", STAR: "star2", SLOTH: "sloth"}, cur)
-        md = watch.render_markdown(d, None, "2026-11-03", max_inline=None, thumbs=False, full_report=None)
+        md = watch.render_markdown(d, None, "2026-11-03", max_inline=None, gallery=False, full_report=None)
         self.assertIn("**By emoji:** 🐘 elephant (2); 1 other combo.", md)
-        self.assertIn("### 🐘 elephant (2)\n\n- 🐘 + 🌷 — elephant + tulip · batch 20260728 · [png](https://www.gstatic.com/android/keyboard/emojikitchen/20260728/u1f337/u1f337_u1f418.png)\n"
-                      "- 🐘 + 🥐 — elephant + croissant · batch 20260728", md)                   # lead emoji first, URL keeps Google's order
-        self.assertIn("### Other combos (1)\n\n- 🌟 + 🦥 — star2 + sloth", md)
+        self.assertIn(f"### 🐘 elephant (2)\n\n- {thumb('20260728', self.TULIP, ELEPHANT)} 🐘 + 🌷 — elephant + tulip · batch 20260728"
+                      " · [png](https://www.gstatic.com/android/keyboard/emojikitchen/20260728/u1f337/u1f337_u1f418.png)\n"
+                      f"- {thumb('20260728', ELEPHANT, self.CROISSANT)} 🐘 + 🥐 — elephant + croissant · batch 20260728", md)  # lead emoji first, URL keeps Google's order
+        self.assertIn(f"### Other combos (1)\n\n- {thumb('20260728', STAR, SLOTH)} 🌟 + 🦥 — star2 + sloth", md)
         html_out = watch.render_html(d, None, "2026-11-03", max_inline=None, full_report=None)
         self.assertIn("<h3>🐘 elephant (2)</h3>", html_out)
         self.assertIn("<b>By emoji:</b> 🐘 elephant (2); 1 other combo.", html_out)
@@ -193,9 +205,74 @@ class GroupingTests(unittest.TestCase):
         cur = {(ELEPHANT, f"1f{i:03x}"): ("20260728", ELEPHANT, f"1f{i:03x}") for i in range(8)}
         cur[(STAR, SLOTH)] = ("20260728", STAR, SLOTH)
         d = watch.Diff({}, {}, {ELEPHANT: "elephant"}, cur)
-        md = watch.render_markdown(d, None, "2026-11-03", max_inline=6, thumbs=False, full_report="r.md")
+        md = watch.render_markdown(d, None, "2026-11-03", max_inline=6, gallery=False, full_report="r.md")
         self.assertIn("- … 3 more with 🐘\n", md)
         self.assertIn("- … and 3 more — see the full report (`r.md`).", md)
+
+
+class GalleryTests(unittest.TestCase):
+    """The full report shows every sticker inline, side by side, with its line of text as the tooltip."""
+    TULIP, CROISSANT = "1f337", "1f950"
+    NAMES = {ELEPHANT: "elephant", TULIP: "tulip", CROISSANT: "croissant", STAR: "star2", SLOTH: "sloth", PINK_HEART: "pink_heart"}
+
+    def report(self, d, **kw):
+        return watch.render_markdown(d, None, "2026-11-03", **{"max_inline": None, "gallery": True, "full_report": None, **kw})
+
+    def test_stickers_of_a_group_share_one_paragraph_and_carry_their_text_as_tooltip(self):
+        cur = {(self.TULIP, ELEPHANT): ("20260728", self.TULIP, ELEPHANT), (ELEPHANT, self.CROISSANT): ("20260728", ELEPHANT, self.CROISSANT),
+               (STAR, SLOTH): ("20260728", STAR, SLOTH)}
+        md = self.report(watch.Diff({}, {}, self.NAMES, cur))
+        self.assertIn("**By emoji:** 🐘 elephant (2); 1 other combo.\n\n"
+                      "### 🐘 elephant (2)\n\n"
+                      "<p>\n"                                  # one block, so the images flow across the page and wrap
+                      + img("20260728", self.TULIP, ELEPHANT, "🐘 + 🌷", "🐘 + 🌷 — elephant + tulip · batch 20260728") + "\n"   # lead emoji first, URL keeps Google's order
+                      + img("20260728", ELEPHANT, self.CROISSANT, "🐘 + 🥐", "🐘 + 🥐 — elephant + croissant · batch 20260728") + "\n"
+                      "</p>\n\n"
+                      "### Other combos (1)\n\n"
+                      "<p>\n" + img("20260728", STAR, SLOTH, "🌟 + 🦥", "🌟 + 🦥 — star2 + sloth · batch 20260728") + "\n</p>\n\n"
+                      "## Removed combos (0)", md)
+        self.assertIn('width="72" height="72"', md)
+        self.assertIn("\n\nHover over a sticker to see its emoji pair, names and batch.\n\n## New combos (3)", md)
+        self.assertNotIn("[png]", md)                         # the image itself replaces the link ...
+        self.assertNotIn("\n- ", md)                          # ... and the line of text
+        self.assertNotIn("loading=", md)                      # GitHub strips it
+
+    def test_redrawn_tooltip_names_both_batches(self):
+        prev = {(STAR, SLOTH): ("20201001", STAR, SLOTH)}
+        cur = {(STAR, SLOTH): ("20260429", STAR, SLOTH)}
+        md = self.report(watch.Diff(self.NAMES, prev, self.NAMES, cur))
+        self.assertIn("## Redrawn combos (1)\n\n<p>\n" + img("20260429", STAR, SLOTH, "🌟 + 🦥", "🌟 + 🦥 — star2 + sloth · batch 20201001 → 20260429")
+                      + "\n</p>\n", md)
+
+    def test_tooltip_and_alt_text_are_html_escaped(self):
+        cur = {(STAR, SLOTH): ("20260728", STAR, SLOTH)}
+        md = self.report(watch.Diff({}, {}, {STAR: 'a "b" & <c>', SLOTH: "it's"}, cur))
+        self.assertIn('title="🌟 + 🦥 — a &quot;b&quot; &amp; &lt;c&gt; + it&#x27;s · batch 20260728">\n', md)
+
+    def test_combos_without_an_image_stay_text(self):
+        prev = {(ELEPHANT, SLOTH): ("20241023", ELEPHANT, SLOTH), (ELEPHANT, STAR): ("", ELEPHANT, STAR)}
+        cur = {(self.TULIP, ELEPHANT): ("20260728", self.TULIP, ELEPHANT), (ELEPHANT, self.CROISSANT): ("", ELEPHANT, self.CROISSANT)}
+        md = self.report(watch.Diff(self.NAMES, prev, self.NAMES, cur))
+        self.assertIn("### 🐘 elephant (2)\n\n<p>\n" + img("20260728", self.TULIP, ELEPHANT, "🐘 + 🌷", "🐘 + 🌷 — elephant + tulip · batch 20260728")
+                      + "\n</p>\n\n"                         # the blank line ends the HTML block, so the bullet is a list again
+                      "- 🐘 + 🥐 — elephant + croissant · sticker image not found yet\n\n", md)
+        self.assertIn("### 🐘 elephant (2)\n\n"                # removed: the stickers are gone, so there is nothing to show
+                      "- 🐘 + 🌟 — elephant + star2 · sticker folder unknown\n"
+                      "- 🐘 + 🦥 — elephant + sloth · last seen in batch 20241023\n\n", md)
+        self.assertEqual(md.count("<img "), 1)
+
+    def test_no_hover_hint_when_no_sticker_is_shown(self):
+        cur = {(ELEPHANT, self.CROISSANT): ("", ELEPHANT, self.CROISSANT)}
+        md = self.report(watch.Diff(self.NAMES, {(ELEPHANT, SLOTH): ("20241023", ELEPHANT, SLOTH)}, self.NAMES, cur))
+        self.assertNotIn("Hover", md)
+        self.assertNotIn("<p>", md)
+        self.assertIn("- 🐘 + 🥐 — elephant + croissant · sticker image not found yet\n", md)
+
+    def test_capped_grid_keeps_the_more_line_out_of_the_image_block(self):
+        cur = {(ELEPHANT, f"1f{i:03x}"): ("20260728", ELEPHANT, f"1f{i:03x}") for i in range(8)}
+        md = self.report(watch.Diff({}, {}, {ELEPHANT: "elephant"}, cur), max_inline=6, full_report="r.md")
+        self.assertEqual(md.count("<img "), 5)
+        self.assertIn("\n</p>\n\n- … 3 more with 🐘\n\n- … and 3 more — see the full report (`r.md`).\n", md)
 
 
 class RenderTests(unittest.TestCase):
@@ -205,13 +282,13 @@ class RenderTests(unittest.TestCase):
 
     def test_more_line_links_to_the_committed_report(self):
         url = "https://github.com/o/r/blob/main/reports/2026-11-03.md"
-        md = watch.render_markdown(self.d, None, "2026-11-03", max_inline=1, thumbs=False, full_report="reports/2026-11-03.md", report_url=url)
+        md = watch.render_markdown(self.d, None, "2026-11-03", max_inline=1, gallery=False, full_report="reports/2026-11-03.md", report_url=url)
         self.assertIn(f"- … and 1 more — see the [full report]({url}).", md)
         html_out = watch.render_html(self.d, None, "2026-11-03", max_inline=1, full_report="reports/2026-11-03.md", report_url=url)
         self.assertIn(f"see the <a href='{url}'>full report</a> (also attached).", html_out)
 
     def test_more_line_without_a_url_names_the_file(self):
-        md = watch.render_markdown(self.d, None, "2026-11-03", max_inline=1, thumbs=False, full_report="reports/2026-11-03.md")
+        md = watch.render_markdown(self.d, None, "2026-11-03", max_inline=1, gallery=False, full_report="reports/2026-11-03.md")
         self.assertIn("- … and 1 more — see the full report (`reports/2026-11-03.md`).", md)
         html_out = watch.render_html(self.d, None, "2026-11-03", max_inline=1, full_report="reports/2026-11-03.md")
         self.assertIn("the full list is attached (<code>reports/2026-11-03.md</code>).", html_out)
@@ -244,8 +321,9 @@ class EndToEndTests(unittest.TestCase):
         self.assertIn("gained **2** combos, dropped **1**, and redrew **0**", report)
         # names come from the Unicode database; older Pythons predate U+1FA77, hence the replace
         self.assertIn("Newly supported emoji: 🐘 elephant, 🩷 pink_heart", report.replace("u+1fa77", "pink_heart"))
-        self.assertIn("🦥 + 🩷 — sloth + pink heart · sticker image not found yet", report.replace("u+1fa77", "pink heart"))
-        self.assertIn("👍 + 🤷 — thumbsup + shrug · last seen in batch 20241023", report)
+        self.assertIn("- 🦥 + 🩷 — sloth + pink heart · sticker image not found yet\n", report.replace("u+1fa77", "pink heart"))
+        self.assertIn("- 👍 + 🤷 — thumbsup + shrug · last seen in batch 20241023\n", report)
+        self.assertNotIn("<img", report)                      # offline: no sticker was located, so there is nothing to show
         self.assertIn("Source: Google's pair list v13.", report)
         combos = (self.snap / "combos.tsv").read_text(encoding="utf-8").splitlines()
         self.assertEqual(combos, ["date\tleft\tright", "20201001\t1f31f\t1f9a5", "\t1f418\t1f418", "\t1f9a5\t1fa77"])  # sorted by pair
@@ -271,8 +349,17 @@ class EndToEndTests(unittest.TestCase):
             watch.Stickers = original
         report = (self.tmp / "reports" / "2026-11-03.md").read_text(encoding="utf-8")
         self.assertIn("gained **2** combos, dropped **1**, and redrew **1**", report)
-        self.assertIn("batch 20260428 · [png](https://www.gstatic.com/android/keyboard/emojikitchen/20260428/u1fa77/u1fa77_u1f9a5.png)", report)
-        self.assertIn("🌟 + 🦥 — star2 + sloth · batch 20201001 → 20260429", report)
+        report = report.replace("u+1fa77", "pink heart")      # see the note on older Pythons above
+        self.assertIn("## New combos (2)\n\n<p>\n"
+                      + img("20260728", ELEPHANT, ELEPHANT, "🐘 + 🐘", "🐘 + 🐘 — elephant + elephant · batch 20260728") + "\n"
+                      + img("20260428", PINK_HEART, SLOTH, "🩷 + 🦥", "🩷 + 🦥 — pink heart + sloth · batch 20260428") + "\n</p>\n", report)
+        self.assertIn("## Redrawn combos (1)\n\n<p>\n"
+                      + img("20260429", STAR, SLOTH, "🌟 + 🦥", "🌟 + 🦥 — star2 + sloth · batch 20201001 → 20260429") + "\n</p>\n", report)
+        self.assertNotIn("[png]", report)
+        newsletter = (self.tmp / "out" / "newsletter.md").read_text(encoding="utf-8").replace("u+1fa77", "pink heart")
+        self.assertIn(f"- {thumb('20260428', PINK_HEART, SLOTH)} 🩷 + 🦥 — pink heart + sloth · batch 20260428"
+                      " · [png](https://www.gstatic.com/android/keyboard/emojikitchen/20260428/u1fa77/u1fa77_u1f9a5.png)\n", newsletter)
+        self.assertNotIn("<p>", newsletter)                   # the newsletter keeps one line of text per combo
         self.assertIn("Swept folder for redraws: 20260429.", report)
         combos = (self.snap / "combos.tsv").read_text(encoding="utf-8").splitlines()
         # sorted by pair; left/right keep the order Google uses in the file name

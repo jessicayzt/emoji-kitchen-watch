@@ -68,7 +68,7 @@ gap, so the first run after switching reports that backlog as new.
 | `snapshot/combos.tsv` | Last known state: one line per combo (`date  left  right`, ~3 MB, sorted so each weekly commit is a readable diff). `date` is the gstatic folder holding the sticker; empty until it has been located |
 | `snapshot/emoji.tsv` | Codepoint → name for every supported emoji (used to name combos that disappear) |
 | `snapshot/meta.json` | When the snapshot last changed, its counts, the pair-list version it came from, and every sticker folder seen so far |
-| `reports/YYYY-MM-DD.md` | Full, uncapped report for each run that had changes (permanent changelog); a second run with changes on the same day writes `YYYY-MM-DD-2.md` |
+| `reports/YYYY-MM-DD.md` | Full, uncapped report for each run that had changes (permanent changelog): every new or redrawn sticker shown inline, side by side, with its emoji pair, names and batch as the tooltip; a second run with changes on the same day writes `YYYY-MM-DD-2.md` |
 | `out/` | The newsletter for the current run (Markdown + HTML); not committed |
 
 ## Setup
@@ -174,7 +174,13 @@ flow that forwards to email — can be wired in the same way, using
   the next), with a "By emoji" overview at the top. Pairs whose two emoji each
   have only one change are pooled under "Other combos". The newsletter
   spreads its 100-line cap over the groups (at most 10 lines per emoji) so one
-  big batch does not hide the rest; the full report prints everything.
+  big batch does not hide the rest; the full report shows everything.
+- **The full report** is a picture gallery rather than a list. Under each
+  emoji's heading the stickers sit side by side (72 px each, `STICKER_PX` in
+  `watch.py`) and wrap with the width of the page; hovering over one shows the
+  line the newsletter prints for it (`🌟 + 🥑 — star2 + avocado · batch
+  20201001 → 20260429`). Removed combos, and new ones whose image has not been
+  located yet, have nothing to show and stay lines of text.
 - The summary also calls out emoji that gained or lost Emoji Kitchen support
   entirely. New emoji are named from the Unicode database (`🐘` → `elephant`);
   names from the old emojikitchen.dev data are kept for everything else.
@@ -220,3 +226,8 @@ flow that forwards to email — can be wired in the same way, using
   capped at 100 combos per section and the full list lives in `reports/`; the
   "and N more" line links to that file on GitHub (the report is committed and
   pushed before the issue is opened).
+- GitHub strips `loading="lazy"` from images in Markdown, so opening a report
+  downloads every sticker in it at once. GitHub also only promises to render
+  Markdown files that are "generally less than 2 MB". A report costs about
+  210 bytes per sticker, so that is roughly 9,000 stickers in one run (the
+  largest so far, 4,130, is 866 KB).
