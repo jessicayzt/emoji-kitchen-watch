@@ -18,7 +18,8 @@ so this script probes upward from the last version it saw. It then:
 3. Finds the sticker PNG for each *new* pair by HEAD-probing Google's dated
    folders on gstatic.com, discovering new folders when needed.
 4. Writes a newsletter (Markdown + HTML) listing new, removed and - when a
-   folder sweep was requested - redrawn combos.
+   folder sweep was requested - redrawn combos, plus a full report under
+   ``reports/`` and the list of reports that the search page (index.html) loads.
 5. Overwrites the snapshot so the next run diffs against today.
 
 Standard library only.
@@ -36,6 +37,7 @@ import html
 import http.client
 import json
 import os
+import re
 import ssl
 import sys
 import threading
@@ -525,12 +527,17 @@ STICKER_PX = 72            # side, in pixels, of each sticker in the full report
 
 
 def render_markdown(d: Diff, since: str | None, today: str, max_inline: int | None, gallery: bool, full_report: str | None,
-                    report_url: str | None = None) -> str:
+                    report_url: str | None = None, search_url: str | None = None) -> str:
     """The newsletter (gallery=False: a line of text per combo, capped at `max_inline` per section) or the full
     report (gallery=True: every sticker shown inline, side by side, with that line of text as its tooltip)."""
     out = [f"# Emoji Kitchen changes — {today}", "", f"**Summary:** {summary_text(d, since, today)}", ""]
+    hints = []
     if gallery and any(d.cur[k][0] for k in d.added + d.redrawn):
-        out += ["Hover over a sticker to see its emoji pair, names and batch.", ""]
+        hints.append("Hover over a sticker to see its emoji pair, names and batch.")
+    if search_url:
+        hints.append(f"To find the combos of one emoji, [search this report]({search_url}).")
+    if hints:
+        out += [" ".join(hints), ""]
 
     def describe(k: PairKey, source: dict[PairKey, Combo], lead: str | None, removed: bool, redraw: bool) -> tuple[str, str, str]:
         """(emoji pair, the combo's line of text, sticker URL or "" when there is no image to show)."""
@@ -603,7 +610,7 @@ def render_markdown(d: Diff, since: str | None, today: str, max_inline: int | No
 
 
 def render_html(d: Diff, since: str | None, today: str, max_inline: int | None, full_report: str | None,
-                report_url: str | None = None) -> str:
+                report_url: str | None = None, search_url: str | None = None) -> str:
     esc = html.escape
     summary = esc(summary_text(d, since, today)).replace("**", "").replace("`", "")  # markdown markers -> plain
     css = ("body{font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#222;max-width:720px;margin:0 auto;padding:16px}"
@@ -614,6 +621,8 @@ def render_html(d: Diff, since: str | None, today: str, max_inline: int | None, 
            "img{width:56px;height:56px;display:block}p.more{color:#555}p.foot{color:#888;font-size:12px;margin-top:32px}")
     out = [f"<!doctype html><html><head><meta charset='utf-8'><title>Emoji Kitchen changes — {today}</title><style>{css}</style></head><body>",
            f"<h1>Emoji Kitchen changes — {today}</h1>", f"<p><b>Summary:</b> {summary}</p>"]
+    if search_url:
+        out.append(f"<p>To find the combos of one emoji, <a href='{esc(search_url)}'>search this report</a>.</p>")
 
     def row(k: PairKey, source: dict[PairKey, Combo], lead: str | None, removed: bool, redraw: bool) -> str:
         date, left, right = source[k]
@@ -664,6 +673,33 @@ def render_html(d: Diff, since: str | None, today: str, max_inline: int | None, 
     return "\n".join(out) + "\n"
 
 
+# --------------------------------------------------------------------------- search page (index.html + search.js)
+REPORT_NAME = re.compile(r"(\d{4}-\d{2}-\d{2})(?:-(\d+))?\.md")                       # 2026-11-02.md, 2026-11-02-2.md
+REPORT_SECTION = re.compile(r"^## (New|Removed|Redrawn) combos \(([\d,]+)\)$", re.M)    # search.js reads the same headings
+
+
+def manifest(reports_dir: Path) -> dict:
+    """What the search page lists: every report in `reports_dir`, newest first, with its counts.
+
+    The counts are read back from each report's own section headings, so the list can always be rebuilt from
+    the files alone and covers reports written by earlier runs.
+    """
+    reports = []
+    for path in reports_dir.iterdir():
+        name = REPORT_NAME.fullmatch(path.name)
+        if not name:
+            continue
+        counts = {kind.lower(): int(n.replace(",", "")) for kind, n in REPORT_SECTION.findall(path.read_text(encoding="utf-8"))}
+        entry = {"file": path.name, "new": counts.get("new", 0), "removed": counts.get("removed", 0), "redrawn": counts.get("redrawn", 0)}
+        reports.append(((name.group(1), int(name.group(2) or 1)), entry))      # (date, run of that day)
+    return {"reports": [entry for _, entry in sorted(reports, key=lambda r: r[0], reverse=True)]}
+
+
+def search_link(base: str, report_name: str) -> str | None:
+    """The search page opened on one report, or None when no search page is set up."""
+    return f"{base.rstrip('/')}/?report={report_name}" if base else None
+
+
 # --------------------------------------------------------------------------- GitHub Actions plumbing
 def report_link(report_rel: str) -> str | None:
     """URL of the committed report on GitHub when running inside Actions (the commit step pushes it before the issue opens)."""
@@ -705,6 +741,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--max-inline", type=int, default=100, help="combos listed per section in the newsletter (rest go to the report)")
     ap.add_argument("--report-url", help="link to the committed full report, used by the newsletter's 'and N more' line "
                                          "(default: built from GITHUB_SERVER_URL / GITHUB_REPOSITORY / GITHUB_REF_NAME inside Actions)")
+    ap.add_argument("--search-url", default=os.environ.get("SEARCH_URL", ""),
+                    help="address of the published search page (index.html), e.g. https://you.github.io/emoji-kitchen-watch/; "
+                         "the report and the newsletter then link to it (default: $SEARCH_URL, else no link)")
     ap.add_argument("--date", default=dt.date.today().isoformat(), help="override today's date (YYYY-MM-DD)")
     args = ap.parse_args(argv)
 
@@ -808,12 +847,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         report_path = args.reports_dir / f"{today}-{n}.md"
     report_rel = report_path.as_posix()
     report_url = args.report_url or report_link(report_rel)
+    search_url = search_link(args.search_url.strip(), report_path.stem)
 
-    report_path.write_text(render_markdown(d, since, today, max_inline=None, gallery=True, full_report=None), encoding="utf-8")
-    newsletter_md = render_markdown(d, since, today, args.max_inline, gallery=False, full_report=report_rel, report_url=report_url)
+    report_path.write_text(render_markdown(d, since, today, max_inline=None, gallery=True, full_report=None, search_url=search_url),
+                           encoding="utf-8")
+    (args.reports_dir / "index.json").write_text(json.dumps(manifest(args.reports_dir), indent=2) + "\n", encoding="utf-8")
+    newsletter_md = render_markdown(d, since, today, args.max_inline, gallery=False, full_report=report_rel, report_url=report_url,
+                                    search_url=search_url)
     (args.out_dir / "newsletter.md").write_text(newsletter_md, encoding="utf-8")
-    (args.out_dir / "newsletter.html").write_text(render_html(d, since, today, args.max_inline, report_rel, report_url=report_url),
-                                                  encoding="utf-8")
+    (args.out_dir / "newsletter.html").write_text(render_html(d, since, today, args.max_inline, report_rel, report_url=report_url,
+                                                              search_url=search_url), encoding="utf-8")
 
     meta["updated"] = today
     save_snapshot(args.snapshot_dir, cur_names, cur_combos, meta)

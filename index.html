@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Emoji Kitchen changes: search</title>
+<!-- Where reports/ is read from. Leave empty to let search.js work it out (see dataBase there). -->
+<meta name="reports-base" content="">
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; max-width: 1100px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 24px 0 10px; padding-bottom: 4px; border-bottom: 1px solid rgba(128, 128, 128, .35); }
+  small { font-weight: normal; opacity: .65; }
+  p { margin: 0 0 12px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 12px; }
+  .controls label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+  .controls .wide { flex: 1 1 260px; }
+  input, select { font: inherit; padding: 6px 8px; }
+  #chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  #chips button { font: inherit; font-size: 14px; padding: 2px 10px; border: 1px solid rgba(128, 128, 128, .5); border-radius: 999px; background: none; color: inherit; cursor: pointer; }
+  .grid { display: flex; flex-wrap: wrap; gap: 8px; }
+  figure { margin: 0; width: 96px; text-align: center; }
+  figure img { display: block; width: 96px; height: 96px; }
+  figcaption { font-size: 12px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .plain { margin: 8px 0 0; padding-left: 20px; }
+  footer { margin-top: 32px; font-size: 13px; opacity: .7; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Emoji Kitchen changes</h1>
+  <p>Find the combos Google added, removed or redrew for one emoji. Type a name or paste the emoji itself.</p>
+  <div class="controls">
+    <label for="report">Report <select id="report"></select></label>
+    <label for="q" class="wide">Emoji or name <input id="q" type="search" placeholder="sloth, 🦥, pink heart" autocomplete="off" autofocus></label>
+  </div>
+  <p><span id="status" role="status" aria-live="polite">Loading the reports…</span> <a id="full" hidden>Open the full report</a></p>
+  <div id="chips" role="group" aria-label="Emoji to narrow the search to"></div>
+</header>
+<main id="results"></main>
+<footer>
+  Stickers are served by Google (gstatic.com). Hover over one to see its names and batch; click it for the full-size image.
+</footer>
+<script src="search.js"></script>
+</body>
+</html>
