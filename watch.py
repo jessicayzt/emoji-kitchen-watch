@@ -39,6 +39,7 @@ import json
 import os
 import re
 import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -700,6 +701,67 @@ def search_link(base: str, report_name: str) -> str | None:
     return f"{base.rstrip('/')}/?report={report_name}" if base else None
 
 
+# --------------------------------------------------------------------------- reminder before the schedule lapses
+LAPSE_DAYS = 60            # GitHub switches a public repository's scheduled workflows off after this long without activity
+LAPSE_WARNING_DAYS = 45    # a quiet run asks for a reminder from here on: early enough for two more weekly runs
+
+
+def last_commit_date(directory: Path) -> dt.date | None:
+    """UTC date of the newest commit in the checkout that holds `directory`; None when that cannot be told."""
+    try:
+        stamp = subprocess.run(["git", "-C", str(directory), "log", "-1", "--format=%ct"],
+                               capture_output=True, text=True, check=True).stdout.strip()
+        return dt.datetime.fromtimestamp(int(stamp), dt.timezone.utc).date()
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return None
+
+
+def lapse_warning(last_commit: dt.date | None, today: str, actions_url: str) -> tuple[str, str] | None:
+    """(issue title, issue body) once the repository has gone LAPSE_WARNING_DAYS without a commit, else None.
+
+    The title names the date the schedule is due to lapse, so it stays the same for a whole quiet stretch and
+    the workflow can tell that it has already reminded.
+    """
+    if last_commit is None:
+        return None
+    quiet = (dt.date.fromisoformat(today) - last_commit).days
+    if quiet < LAPSE_WARNING_DAYS:
+        return None
+    due = (last_commit + dt.timedelta(days=LAPSE_DAYS)).isoformat()
+    title = f"The weekly Emoji Kitchen check is due to be switched off around {due}"
+    body = (
+        f"GitHub switches off the scheduled workflows of a public repository once it has had no repository activity "
+        f"for {LAPSE_DAYS} days. The last commit here was on **{last_commit.isoformat()}** ({quiet} days ago), so the weekly "
+        f"check is due to be switched off around **{due}**.\n\n"
+        "Nothing is lost if that happens: whenever the check next runs, it compares against the last snapshot and "
+        "reports everything since. But no newsletter arrives while the schedule is off.\n\n"
+        "To keep it running:\n\n"
+        f"- **Before {due}:** make any commit to this repository, for example a small edit on github.com. "
+        f"A commit counts as activity and restarts the {LAPSE_DAYS} days.\n"
+        f"- **Once it has been switched off:** open [Actions]({actions_url}), choose the workflow and press "
+        "**Enable workflow**.\n\n"
+        "This reminder is opened once per quiet stretch by the weekly run; close it when you have dealt with it. "
+        "To stop these reminders, set the repository variable `LAPSE_WARNING` to `false`.\n"
+    )
+    return title, body
+
+
+def remind_of_lapse(snapshot_dir: Path, out_dir: Path, today: str) -> None:
+    """After a run inside Actions that commits nothing: if the last commit is old, leave a reminder in `out_dir`
+    for the workflow to open as an issue (the workflow checks that the repository is public and not yet reminded)."""
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    if not repo:
+        return
+    actions_url = f"{os.environ.get('GITHUB_SERVER_URL') or 'https://github.com'}/{repo}/actions"
+    warning = lapse_warning(last_commit_date(snapshot_dir), today, actions_url)
+    if warning:
+        title, body = warning
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "lapse-warning.md").write_text(body, encoding="utf-8")
+        print(title)
+        gh_output(lapse_title=title)
+
+
 # --------------------------------------------------------------------------- GitHub Actions plumbing
 def report_link(report_rel: str) -> str | None:
     """URL of the committed report on GitHub when running inside Actions (the commit step pushes it before the issue opens)."""
@@ -830,12 +892,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     d.version, d.modified, d.discovered, d.swept, d.unresolved = version, modified, discovered, swept, unresolved
 
     if not d.any():
-        if cur_combos != prev_combos or cur_names != prev_names or any(info.get(k) != v for k, v in meta.items()):
+        saved = cur_combos != prev_combos or cur_names != prev_names or any(info.get(k) != v for k, v in meta.items())
+        if saved:
             save_snapshot(args.snapshot_dir, cur_names, cur_combos, meta)   # persist located stickers / version bump
         msg = f"No Emoji Kitchen changes since {since or 'the last snapshot'} ({fmt(len(cur_combos))} combos, {source_text(d)})."
         print(msg)
         gh_summary(f"### Emoji Kitchen watch\n\n{msg}\n")
         gh_output(changed="false", subject=f"Emoji Kitchen watch: no changes ({today})")
+        if not saved:                         # nothing to commit: this run is no repository activity
+            remind_of_lapse(args.snapshot_dir, args.out_dir, today)
         return 0
 
     args.out_dir.mkdir(parents=True, exist_ok=True)

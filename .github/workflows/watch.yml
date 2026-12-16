@@ -84,3 +84,23 @@ jobs:
             --title "${{ steps.diff.outputs.subject }}" \
             --body-file out/newsletter.md \
             --assignee "$ASSIGNEE"
+
+      # ---- Reminder, public repos only: GitHub switches a schedule off after 60 days without repository activity ----
+      # watch.py sets lapse_title on a run that commits nothing while the last commit is 45 or more days old.
+      # The title names the date the schedule is due to lapse, so one quiet stretch gets one reminder.
+      - name: Remind the owner before the schedule is switched off
+        if: steps.diff.outputs.lapse_title != '' && vars.LAPSE_WARNING != 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ steps.diff.outputs.lapse_title }}
+          ASSIGNEE: ${{ vars.ISSUE_ASSIGNEE || github.repository_owner }}
+        run: |
+          if [ "$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)" != "PUBLIC" ]; then
+            echo "Not a public repository: its schedule is not switched off for inactivity."
+            exit 0
+          fi
+          if gh issue list --state all --limit 100 --json title --jq '.[].title' | grep -Fxq "$TITLE"; then
+            echo "Already reminded: $TITLE"
+            exit 0
+          fi
+          gh issue create --title "$TITLE" --body-file out/lapse-warning.md --assignee "$ASSIGNEE"

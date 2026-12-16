@@ -1,7 +1,9 @@
 """Offline tests for watch.py.  Run:  python -m unittest discover -s tests -v"""
+import datetime as dt
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -333,6 +335,39 @@ class SearchPageTests(unittest.TestCase):
                                    "- 🐘 + 🦥 — elephant + sloth · last seen in batch 20241023"])
 
 
+class LapseReminderTests(unittest.TestCase):
+    """A public repository's schedule is switched off after 60 days without activity; a quiet run asks for a reminder."""
+    URL = "https://github.com/o/r/actions"
+
+    def test_no_reminder_until_the_last_commit_is_45_days_old(self):
+        self.assertIsNone(watch.lapse_warning(dt.date(2026, 12, 16), "2026-12-16", self.URL))
+        self.assertIsNone(watch.lapse_warning(dt.date(2026, 12, 16), "2027-01-29", self.URL))     # 44 days
+        self.assertIsNone(watch.lapse_warning(None, "2027-03-01", self.URL))                       # no checkout to ask
+
+    def test_reminder_names_the_date_the_schedule_is_due_to_lapse(self):
+        title, body = watch.lapse_warning(dt.date(2026, 12, 16), "2027-01-30", self.URL)           # 45 days
+        self.assertEqual(title, "The weekly Emoji Kitchen check is due to be switched off around 2027-02-14")
+        self.assertIn("The last commit here was on **2026-12-16** (45 days ago), so the weekly check is due to be switched off around **2027-02-14**.", body)
+        self.assertIn("- **Before 2027-02-14:** make any commit to this repository", body)
+        self.assertIn(f"open [Actions]({self.URL}), choose the workflow and press **Enable workflow**", body)
+        self.assertIn("set the repository variable `LAPSE_WARNING` to `false`", body)
+        # the title does not change during a quiet stretch (that is how the workflow avoids a second reminder) ...
+        self.assertEqual(watch.lapse_warning(dt.date(2026, 12, 16), "2027-02-20", self.URL)[0], title)
+        # ... and a commit moves it
+        self.assertNotEqual(watch.lapse_warning(dt.date(2026, 12, 17), "2027-02-20", self.URL)[0], title)
+
+    def test_last_commit_date(self):
+        done = subprocess.CompletedProcess([], 0, stdout="1797381000\n", stderr="")                # 2026-12-16T00:30:00Z: the UTC date counts
+        with unittest.mock.patch.object(watch.subprocess, "run", return_value=done) as run:
+            self.assertEqual(watch.last_commit_date(Path("snapshot")), dt.date(2026, 12, 16))
+        self.assertEqual(run.call_args.args[0], ["git", "-C", "snapshot", "log", "-1", "--format=%ct"])
+        for failure in (subprocess.CalledProcessError(128, "git"), FileNotFoundError("git")):
+            with unittest.mock.patch.object(watch.subprocess, "run", side_effect=failure):
+                self.assertIsNone(watch.last_commit_date(Path("snapshot")))
+        with unittest.mock.patch.object(watch.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout="", stderr="")):
+            self.assertIsNone(watch.last_commit_date(Path("snapshot")))                           # a checkout without commits
+
+
 class RenderTests(unittest.TestCase):
     def setUp(self):
         cur = {(STAR, SLOTH): ("20260728", STAR, SLOTH), (ELEPHANT, ELEPHANT): ("20260728", ELEPHANT, ELEPHANT)}
@@ -458,6 +493,52 @@ class EndToEndTests(unittest.TestCase):
         self.assertNotIn("search this report", (self.tmp / "reports" / "2026-11-03-2.md").read_text(encoding="utf-8"))
         self.assertNotIn("search this report", (self.tmp / "out" / "newsletter.md").read_text(encoding="utf-8"))
         self.assertNotIn("search this report", (self.tmp / "out" / "newsletter.html").read_text(encoding="utf-8"))
+
+    def quiet_run(self, last_commit, env=None):
+        """A first run with changes, then a run that finds none, as if inside Actions; returns what that second run reported."""
+        watch.main(self.argv)
+        for leftover in (self.tmp / "out").iterdir():
+            leftover.unlink()
+        output = self.tmp / "github_output"
+        env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_OUTPUT": str(output)} if env is None else env
+        with unittest.mock.patch.dict(os.environ, env, clear=True), \
+                unittest.mock.patch.object(watch, "last_commit_date", return_value=last_commit) as asked:
+            self.assertEqual(watch.main(self.argv), 0)
+        return (output.read_text(encoding="utf-8") if output.exists() else ""), asked
+
+    def test_quiet_run_in_a_quiet_repository_asks_for_a_reminder(self):
+        output, asked = self.quiet_run(dt.date(2026, 9, 10))                                      # 54 days before 2026-11-03
+        self.assertEqual(asked.call_args.args, (self.snap,))
+        self.assertIn("changed=false\n", output)
+        self.assertIn("lapse_title=The weekly Emoji Kitchen check is due to be switched off around 2026-11-09\n", output)
+        body = (self.tmp / "out" / "lapse-warning.md").read_text(encoding="utf-8")
+        self.assertIn("The last commit here was on **2026-09-10** (54 days ago)", body)
+        self.assertIn("open [Actions](https://github.com/o/r/actions)", body)
+
+    def test_no_reminder_when_the_repository_is_active(self):
+        output, _ = self.quiet_run(dt.date(2026, 10, 20))                                         # 14 days: recent enough
+        self.assertNotIn("lapse_title", output)
+        self.assertFalse((self.tmp / "out" / "lapse-warning.md").exists())
+
+    def test_no_reminder_outside_actions(self):
+        output, asked = self.quiet_run(dt.date(2026, 9, 10), env={})
+        asked.assert_not_called()
+        self.assertEqual(output, "")
+        self.assertFalse((self.tmp / "out" / "lapse-warning.md").exists())
+
+    def test_no_reminder_from_a_run_that_commits(self):
+        # a run with changes commits a report, and so does a quiet run that still has something to save
+        output = self.tmp / "github_output"
+        with unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r", "GITHUB_OUTPUT": str(output)}, clear=True), \
+                unittest.mock.patch.object(watch, "last_commit_date", return_value=dt.date(2026, 9, 10)) as asked:
+            self.assertEqual(watch.main(self.argv), 0)                                            # changes: a report is committed
+            meta = json.loads((self.snap / "meta.json").read_text(encoding="utf-8"))
+            meta["folders"] = meta["folders"][1:]                                                 # the snapshot is out of date
+            (self.snap / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+            self.assertEqual(watch.main(self.argv), 0)                                            # no changes, but the snapshot is rewritten
+        asked.assert_not_called()
+        self.assertNotIn("lapse_title", output.read_text(encoding="utf-8"))
+        self.assertFalse((self.tmp / "out" / "lapse-warning.md").exists())
 
     def test_baseline_run_without_snapshot(self):
         for f in self.snap.iterdir():

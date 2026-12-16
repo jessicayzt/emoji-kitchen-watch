@@ -256,7 +256,15 @@ Two things to know:
   repository activity.** Google's data can go quiet for longer than that, so
   keep this repo **private** (the rule doesn't apply there) or expect to
   re-enable the workflow occasionally. The search page needs a public repo, so
-  publishing it means taking the second option.
+  publishing it means taking the second option. To make that hard to miss, a
+  weekly run that commits nothing while the last commit is 45 or more days old
+  opens a reminder issue, once per quiet stretch, with the date the schedule is
+  due to lapse and what to do (set the variable `LAPSE_WARNING` to `false` to
+  turn it off). Nothing is lost when the schedule does lapse: the next run
+  compares against the last snapshot and reports everything since. The clock
+  is deliberately not reset automatically: GitHub disabled the most widely
+  used keep-alive action for a terms-of-service violation, which its author
+  attributes to bypassing this rule.
 - The pair-list URL is an undocumented static asset of the Google Search
   widget. It has been stable since at least 2023 (an unversioned
   `emoji_kitchen_pairs.pb` from July 2023 is still online), but if Google moves
