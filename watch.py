@@ -521,21 +521,48 @@ def group_heading(d: Diff, cp: str | None, members: list[PairKey]) -> str:
 
 
 # --------------------------------------------------------------------------- rendering
-def render_markdown(d: Diff, since: str | None, today: str, max_inline: int | None, thumbs: bool, full_report: str | None,
-                    report_url: str | None = None) -> str:
-    out = [f"# Emoji Kitchen changes — {today}", "", f"**Summary:** {summary_text(d, since, today)}", ""]
+STICKER_PX = 72            # side, in pixels, of each sticker in the full report's image grid
 
-    def line(k: PairKey, source: dict[PairKey, Combo], lead: str | None, removed: bool, redraw: bool) -> str:
+
+def render_markdown(d: Diff, since: str | None, today: str, max_inline: int | None, gallery: bool, full_report: str | None,
+                    report_url: str | None = None) -> str:
+    """The newsletter (gallery=False: a line of text per combo, capped at `max_inline` per section) or the full
+    report (gallery=True: every sticker shown inline, side by side, with that line of text as its tooltip)."""
+    out = [f"# Emoji Kitchen changes — {today}", "", f"**Summary:** {summary_text(d, since, today)}", ""]
+    if gallery and any(d.cur[k][0] for k in d.added + d.redrawn):
+        out += ["Hover over a sticker to see its emoji pair, names and batch.", ""]
+
+    def describe(k: PairKey, source: dict[PairKey, Combo], lead: str | None, removed: bool, redraw: bool) -> tuple[str, str, str]:
+        """(emoji pair, the combo's line of text, sticker URL or "" when there is no image to show)."""
         date, left, right = source[k]
         glyphs, names = d.label(source[k], lead)
+        if removed:                           # no image: the PNG normally disappears along with the pair
+            return glyphs, f"{glyphs} — {names} · " + (f"last seen in batch {date}" if date else "sticker folder unknown"), ""
         url = sticker_url(date, left, right)
-        if removed:
-            return f"- {glyphs} — {names} · " + (f"last seen in batch {date}" if date else "sticker folder unknown")
         if not url:
-            return f"- {glyphs} — {names} · sticker image not found yet"
-        thumb = f'<img src="{url}" width="40" alt=""> ' if thumbs else ""
-        batch = f"batch {d.prev[k][0]} → {date}" if redraw else f"batch {date}"
-        return f"- {thumb}{glyphs} — {names} · {batch} · [png]({url})"
+            return glyphs, f"{glyphs} — {names} · sticker image not found yet", ""
+        return glyphs, f"{glyphs} — {names} · " + (f"batch {d.prev[k][0]} → {date}" if redraw else f"batch {date}"), url
+
+    def bullets(entries: list[tuple[str, str, str]], more: list[str]) -> list[str]:
+        """Newsletter: one bullet per combo, thumbnail first."""
+        return [f'- <img src="{url}" width="40" alt=""> {text} · [png]({url})' if url else f"- {text}"
+                for _, text, url in entries] + more
+
+    def grid(entries: list[tuple[str, str, str]], more: list[str]) -> list[str]:
+        """Full report: the stickers as one run of images that wraps across the page, each with its line of
+        text as the tooltip; combos that have no image follow as bullets.
+
+        The images share one explicit <p>: left bare, GitHub gives every <img> that sits on a line of its own
+        a paragraph of its own, i.e. one sticker per row. width + height keep the rows from jumping while the
+        PNGs load (GitHub drops loading="lazy", so they all load when the page opens).
+        """
+        esc = html.escape
+        images = [f'<img src="{esc(url)}" width="{STICKER_PX}" height="{STICKER_PX}" alt="{esc(glyphs)}" title="{esc(text)}">'
+                  for glyphs, text, url in entries if url]
+        rest = [f"- {text}" for _, text, url in entries if not url] + more
+        if not images:
+            return rest
+        return ["<p>", *images, "</p>"] + ([""] + rest if rest else [])   # the blank line closes the HTML block
 
     def section(title: str, keys: list[PairKey], source: dict[PairKey, Combo], removed: bool = False, redraw: bool = False):
         out.append(f"## {title} ({fmt(len(keys))})")
@@ -550,12 +577,12 @@ def render_markdown(d: Diff, since: str | None, today: str, max_inline: int | No
             out.append(f"**By emoji:** {overview}.")
             out.append("")
         for cp, members, shown in printed:
-            if overview:                      # otherwise everything is a singleton: plain list, no heading
+            if overview:                      # otherwise everything is a singleton: no heading
                 out.append(f"### {group_heading(d, cp, members)}")
                 out.append("")
-            out.extend(line(k, source, cp, removed, redraw) for k in shown)
-            if len(shown) < len(members) and cp:
-                out.append(f"- … {fmt(len(members) - len(shown))} more with {glyph(cp)}")
+            entries = [describe(k, source, cp, removed, redraw) for k in shown]
+            more = [f"- … {fmt(len(members) - len(shown))} more with {glyph(cp)}"] if len(shown) < len(members) and cp else []
+            out.extend((grid if gallery else bullets)(entries, more))
             out.append("")
         if hidden:
             more = f"… and {fmt(hidden)} more — see the "
@@ -782,8 +809,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     report_rel = report_path.as_posix()
     report_url = args.report_url or report_link(report_rel)
 
-    report_path.write_text(render_markdown(d, since, today, max_inline=None, thumbs=False, full_report=None), encoding="utf-8")
-    newsletter_md = render_markdown(d, since, today, args.max_inline, thumbs=True, full_report=report_rel, report_url=report_url)
+    report_path.write_text(render_markdown(d, since, today, max_inline=None, gallery=True, full_report=None), encoding="utf-8")
+    newsletter_md = render_markdown(d, since, today, args.max_inline, gallery=False, full_report=report_rel, report_url=report_url)
     (args.out_dir / "newsletter.md").write_text(newsletter_md, encoding="utf-8")
     (args.out_dir / "newsletter.html").write_text(render_html(d, since, today, args.max_inline, report_rel, report_url=report_url),
                                                   encoding="utf-8")
