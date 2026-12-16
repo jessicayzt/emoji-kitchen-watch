@@ -69,11 +69,15 @@ gap, so the first run after switching reports that backlog as new.
 | `snapshot/emoji.tsv` | Codepoint → name for every supported emoji (used to name combos that disappear) |
 | `snapshot/meta.json` | When the snapshot last changed, its counts, the pair-list version it came from, and every sticker folder seen so far |
 | `reports/YYYY-MM-DD.md` | Full, uncapped report for each run that had changes (permanent changelog): every new or redrawn sticker shown inline, side by side, with its emoji pair, names and batch as the tooltip; a second run with changes on the same day writes `YYYY-MM-DD-2.md` |
+| `reports/index.json` | The list of reports, newest first, with their counts; rewritten by every run that writes a report. The search page loads it |
+| `index.html`, `search.js` | The search page (see *Searching for one emoji*). Plain HTML and JavaScript, no build step. `.nojekyll` tells GitHub Pages to publish the files as they are |
+| `tests/search.test.mjs` | Tests for the search page, run against the committed reports: `node --test tests/*.test.mjs` |
 | `out/` | The newsletter for the current run (Markdown + HTML); not committed |
 
 ## Setup
 
-1. Create a repo from these files (private is best; see *Gotchas*).
+1. Create a repo from these files. Private keeps the weekly schedule alive
+   without attention; public is needed for the search page (see *Gotchas*).
 2. Push. Go to **Actions → Emoji Kitchen watch → Run workflow**. The first run
    only records a baseline snapshot and commits it — no email yet. (A fresh
    baseline stores every combo without a sticker folder; folders are looked up
@@ -158,6 +162,46 @@ Anything else that accepts a webhook — Slack, Discord, ntfy, a Zapier/Make
 flow that forwards to email — can be wired in the same way, using
 `out/newsletter.md` as the body.
 
+## Searching for one emoji
+
+A report lists every combo once, under the busier of its two emoji, and its
+text only shows on hover. So the combos of one emoji, say 🦥, are scattered
+over other emoji's headings, and the browser's find-in-page cannot see them.
+`index.html` is a small search page for exactly that question:
+
+- Pick a report (or all of them), then type a name (`sloth`, `pink heart`) or
+  paste the emoji itself. The matching stickers appear as you type, with the
+  emoji pair under each one and the names and batch on hover.
+- A typed word is looked for anywhere in a combo's line, so `heart` finds
+  several emoji; the page then offers those emoji as buttons, and choosing one
+  narrows the search to exactly that emoji. Before you type anything it offers
+  the emoji with the most combos.
+- The address keeps the report and the search
+  (`?report=2026-12-15&q=sloth`), so a search can be bookmarked or shared.
+
+The page has no data of its own: it reads `reports/index.json` and the
+Markdown reports and filters the stickers in them.
+
+To publish it with GitHub Pages (free for a public repository):
+
+1. **Settings → Pages → Build and deployment**: source *Deploy from a branch*,
+   branch `main`, folder `/ (root)`. The page is then at
+   `https://<you>.github.io/<repository>/`.
+2. **Settings → Secrets and variables → Actions → Variables**: add
+   `SEARCH_URL` with that address. Every report and newsletter from then on
+   carries a "search this report" link. Without the variable there is no link.
+
+Two things to know:
+
+- The repository has to be public. On GitHub Pages the page reads the reports
+  straight from the repository (`raw.githubusercontent.com`) rather than from
+  the published site, because a commit pushed with the Actions token, which is
+  how the weekly run commits a new report, does not republish the site. See
+  *Gotchas* for what a public repository means for the weekly schedule.
+- To try the page without publishing it, run `python -m http.server` in the
+  repository and open `http://localhost:8000/`; it then reads the reports from
+  the folder next to it.
+
 ## How the diff works
 
 - **The pair list.** `watch.py` remembers the version number it last saw
@@ -211,7 +255,8 @@ flow that forwards to email — can be wired in the same way, using
 - **Scheduled workflows in public repos are switched off after 60 days without
   repository activity.** Google's data can go quiet for longer than that, so
   keep this repo **private** (the rule doesn't apply there) or expect to
-  re-enable the workflow occasionally.
+  re-enable the workflow occasionally. The search page needs a public repo, so
+  publishing it means taking the second option.
 - The pair-list URL is an undocumented static asset of the Google Search
   widget. It has been stable since at least 2023 (an unversioned
   `emoji_kitchen_pairs.pb` from July 2023 is still online), but if Google moves

@@ -25,6 +25,9 @@ jobs:
     env:
       # `secrets` can't be used in `if:` conditions, so mirror the one we test into env.
       SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
+      # Address of the search page (index.html on GitHub Pages), if you publish it: the report and the
+      # newsletter then link to it. Empty when the variable is not set, which simply leaves the link out.
+      SEARCH_URL: ${{ vars.SEARCH_URL }}
 
     steps:
       - name: Check out this repo

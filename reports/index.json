@@ -1,0 +1,22 @@
+{
+  "reports": [
+    {
+      "file": "2026-12-15.md",
+      "new": 2371,
+      "removed": 0,
+      "redrawn": 0
+    },
+    {
+      "file": "2026-11-02-2.md",
+      "new": 0,
+      "removed": 0,
+      "redrawn": 23
+    },
+    {
+      "file": "2026-11-02.md",
+      "new": 4130,
+      "removed": 1,
+      "redrawn": 0
+    }
+  ]
+}

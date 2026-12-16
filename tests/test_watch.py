@@ -1,6 +1,7 @@
 """Offline tests for watch.py.  Run:  python -m unittest discover -s tests -v"""
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -275,6 +276,63 @@ class GalleryTests(unittest.TestCase):
         self.assertIn("\n</p>\n\n- … 3 more with 🐘\n\n- … and 3 more — see the full report (`r.md`).\n", md)
 
 
+class SearchPageTests(unittest.TestCase):
+    """What watch.py does for the search page (index.html + search.js): the list of reports and the link to it."""
+    TULIP = "1f337"
+    NAMES = {ELEPHANT: "elephant", TULIP: "tulip", STAR: "star2", SLOTH: "sloth"}
+
+    def test_manifest_lists_reports_newest_first_with_their_counts(self):
+        reports = Path(tempfile.mkdtemp())
+        head = "# Emoji Kitchen changes\n\n## New combos ({})\n\nNone.\n\n## Removed combos ({})\n\nNone.\n"
+        (reports / "2026-11-02.md").write_text(head.format("4,130", 1), encoding="utf-8")
+        (reports / "2026-11-02-2.md").write_text(head.format(0, 0) + "\n## Redrawn combos (23)\n", encoding="utf-8")
+        (reports / "2026-11-02-10.md").write_text(head.format(7, 0), encoding="utf-8")
+        (reports / "2026-12-15.md").write_text(head.format("2,371", 0), encoding="utf-8")
+        (reports / "index.json").write_text("{}", encoding="utf-8")            # the list itself and other files are not reports
+        (reports / "notes.md").write_text("## New combos (9)\n", encoding="utf-8")
+        self.assertEqual(watch.manifest(reports), {"reports": [
+            {"file": "2026-12-15.md", "new": 2371, "removed": 0, "redrawn": 0},
+            {"file": "2026-11-02-10.md", "new": 7, "removed": 0, "redrawn": 0},      # the tenth run of a day comes after the second
+            {"file": "2026-11-02-2.md", "new": 0, "removed": 0, "redrawn": 23},
+            {"file": "2026-11-02.md", "new": 4130, "removed": 1, "redrawn": 0},
+        ]})
+        self.assertEqual(watch.manifest(Path(tempfile.mkdtemp())), {"reports": []})
+
+    def test_search_link(self):
+        self.assertEqual(watch.search_link("https://you.github.io/emoji-kitchen-watch/", "2026-11-02-2"),
+                         "https://you.github.io/emoji-kitchen-watch/?report=2026-11-02-2")
+        self.assertEqual(watch.search_link("https://you.github.io/emoji-kitchen-watch", "2026-11-03"),
+                         "https://you.github.io/emoji-kitchen-watch/?report=2026-11-03")
+        self.assertIsNone(watch.search_link("", "2026-11-03"))
+
+    def test_link_follows_the_hover_hint_in_the_report(self):
+        d = watch.Diff({}, {}, self.NAMES, {(STAR, SLOTH): ("20260728", STAR, SLOTH)})
+        md = watch.render_markdown(d, None, "2026-11-03", max_inline=None, gallery=True, full_report=None, search_url="https://x.test/?report=r")
+        self.assertIn("\n\nHover over a sticker to see its emoji pair, names and batch. "
+                      "To find the combos of one emoji, [search this report](https://x.test/?report=r).\n\n## New combos (1)", md)
+
+    def test_report_lines_are_the_ones_the_search_page_parses(self):
+        """search.js reads the reports with two regular expressions; keep them in step with what is written here."""
+        js = (Path(__file__).resolve().parents[1] / "search.js").read_text(encoding="utf-8")
+        sticker = re.compile(re.search(r"const STICKER = /(.+)/;", js).group(1))
+        section = re.compile(re.search(r"const SECTION = /(.+)/;", js).group(1))
+        self.assertEqual(section.pattern, watch.REPORT_SECTION.pattern)
+        prev = {(ELEPHANT, SLOTH): ("20241023", ELEPHANT, SLOTH), (STAR, SLOTH): ("20201001", STAR, SLOTH)}
+        cur = {(self.TULIP, ELEPHANT): ("20260728", self.TULIP, ELEPHANT), (STAR, SLOTH): ("20260429", STAR, SLOTH),
+               (ELEPHANT, ELEPHANT): ("", ELEPHANT, ELEPHANT)}
+        names = {**self.NAMES, STAR: 'a "b" & <c>'}
+        md = watch.render_markdown(watch.Diff(names, prev, names, cur), None, "2026-11-03", max_inline=None, gallery=True, full_report=None)
+        lines = md.split("\n")
+        images = [line for line in lines if "<img" in line]
+        self.assertEqual(len(images), 2)
+        self.assertTrue(all(sticker.fullmatch(line) for line in images))
+        self.assertEqual([section.fullmatch(line).groups() for line in lines if line.startswith("## ")],
+                         [("New", "2"), ("Removed", "1"), ("Redrawn", "1")])
+        bullets = [line for line in lines if line.startswith("- ")]
+        self.assertEqual(bullets, ["- 🐘 + 🐘 — elephant + elephant · sticker image not found yet",
+                                   "- 🐘 + 🦥 — elephant + sloth · last seen in batch 20241023"])
+
+
 class RenderTests(unittest.TestCase):
     def setUp(self):
         cur = {(STAR, SLOTH): ("20260728", STAR, SLOTH), (ELEPHANT, ELEPHANT): ("20260728", ELEPHANT, ELEPHANT)}
@@ -313,7 +371,8 @@ class EndToEndTests(unittest.TestCase):
         # Google now lists: star+sloth (kept), pink heart+sloth (new), elephant+elephant (new); thumbsup+shrug is gone
         self.pb.write_bytes(pair_list(["🌟", "🦥", "🩷", "🐘"], [(1, 2), (3, 2), (4, 4)]))
         self.argv = ["--pairs-file", str(self.pb), "--offline", "--snapshot-dir", str(self.snap),
-                     "--reports-dir", str(self.tmp / "reports"), "--out-dir", str(self.tmp / "out"), "--date", "2026-11-03"]
+                     "--reports-dir", str(self.tmp / "reports"), "--out-dir", str(self.tmp / "out"), "--date", "2026-11-03",
+                     "--search-url", ""]
 
     def test_offline_run_reports_new_removed_and_new_emoji(self):
         self.assertEqual(watch.main(self.argv), 0)
@@ -336,7 +395,7 @@ class EndToEndTests(unittest.TestCase):
         watch.main(self.argv)
         self.assertEqual(watch.main(self.argv), 0)
         self.assertFalse((self.tmp / "reports" / "2026-11-03.md").read_text(encoding="utf-8") == "")
-        self.assertEqual(len(list((self.tmp / "reports").iterdir())), 1)   # no second report
+        self.assertEqual(sorted(p.name for p in (self.tmp / "reports").iterdir()), ["2026-11-03.md", "index.json"])   # no second report
 
     def test_sticker_lookup_and_sweep(self):
         fake = FakeStickers({path("20260428", PINK_HEART, SLOTH), path("20260728", ELEPHANT, ELEPHANT), path("20260429", STAR, SLOTH)})
@@ -371,9 +430,34 @@ class EndToEndTests(unittest.TestCase):
         combos = (self.snap / "combos.tsv").read_text(encoding="utf-8").splitlines()
         (self.snap / "combos.tsv").write_text("\n".join(l for l in combos if "1f418" not in l) + "\n", encoding="utf-8")
         self.assertEqual(watch.main(self.argv), 0)   # the elephant combo looks new again
-        self.assertEqual(sorted(p.name for p in (self.tmp / "reports").iterdir()), ["2026-11-03-2.md", "2026-11-03.md"])
+        self.assertEqual(sorted(p.name for p in (self.tmp / "reports").iterdir()), ["2026-11-03-2.md", "2026-11-03.md", "index.json"])
         self.assertEqual((self.tmp / "reports" / "2026-11-03.md").read_text(encoding="utf-8"), first)
         self.assertIn("gained **1** combos", (self.tmp / "reports" / "2026-11-03-2.md").read_text(encoding="utf-8"))
+        listed = json.loads((self.tmp / "reports" / "index.json").read_text(encoding="utf-8"))   # what the search page loads
+        self.assertEqual(listed, {"reports": [{"file": "2026-11-03-2.md", "new": 1, "removed": 0, "redrawn": 0},
+                                              {"file": "2026-11-03.md", "new": 2, "removed": 1, "redrawn": 0}]})
+
+    def test_search_page_address_puts_a_link_in_the_report_and_the_newsletter(self):
+        link = "[search this report](https://example.test/kitchen/?report=2026-11-03)"
+        argv = self.argv[:-2] + ["--search-url", "https://example.test/kitchen/"]
+        self.assertEqual(watch.main(argv), 0)
+        self.assertIn(f"\n\nTo find the combos of one emoji, {link}.\n\n## New combos (2)",
+                      (self.tmp / "reports" / "2026-11-03.md").read_text(encoding="utf-8"))
+        self.assertIn(f"\n\nTo find the combos of one emoji, {link}.\n\n## New combos (2)",
+                      (self.tmp / "out" / "newsletter.md").read_text(encoding="utf-8"))
+        self.assertIn("<p>To find the combos of one emoji, <a href='https://example.test/kitchen/?report=2026-11-03'>search this report</a>.</p>",
+                      (self.tmp / "out" / "newsletter.html").read_text(encoding="utf-8"))
+
+    def test_search_page_address_defaults_to_the_environment_and_to_no_link(self):
+        with unittest.mock.patch.dict(os.environ, {"SEARCH_URL": "https://example.test/kitchen"}):
+            self.assertEqual(watch.main(self.argv[:-2]), 0)
+        self.assertIn("(https://example.test/kitchen/?report=2026-11-03)", (self.tmp / "reports" / "2026-11-03.md").read_text(encoding="utf-8"))
+        (self.snap / "combos.tsv").write_text("date\tleft\tright\n20201001\t1f31f\t1f9a5\n", encoding="utf-8")
+        with unittest.mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(watch.main(self.argv[:-2]), 0)
+        self.assertNotIn("search this report", (self.tmp / "reports" / "2026-11-03-2.md").read_text(encoding="utf-8"))
+        self.assertNotIn("search this report", (self.tmp / "out" / "newsletter.md").read_text(encoding="utf-8"))
+        self.assertNotIn("search this report", (self.tmp / "out" / "newsletter.html").read_text(encoding="utf-8"))
 
     def test_baseline_run_without_snapshot(self):
         for f in self.snap.iterdir():
